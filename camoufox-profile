@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""Camoufox nhiều profile: mỗi profile 1 proxy riêng, 1 "máy" riêng, giữ đăng nhập.
+
+Cách dùng (gõ trong Terminal):
+    camoufox-profile new  <tên> <proxy> [trang_mở_đầu]   tạo profile mới + biểu tượng desktop
+    camoufox-profile open <tên>                          mở profile (hoặc nhấp đúp biểu tượng)
+    camoufox-profile list                                xem các profile
+    camoufox-profile proxy <tên> <proxy>                 đổi proxy cho profile
+
+<proxy> nhận các dạng:
+    host:port:user:pass         (dạng Decodo)
+    host:port
+    user:pass@host:port
+    socks5://user:pass@host:port
+
+Mỗi profile nằm trong ~/camoufox-profiles/<tên>/
+    settings.json     proxy, múi giờ, trang mở đầu
+    fingerprint.json  "máy" được chọn lần đầu, giữ nguyên các lần sau
+    browser/          cookie, đăng nhập, lịch sử
+Xóa thư mục đó = xóa hẳn profile.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path.home() / "camoufox-profiles"
+ICON = Path.home() / ".local/share/icons/camoufox.png"
+APPS = Path.home() / ".local/share/applications"
+DESKTOP = Path(
+    subprocess.run(["xdg-user-dir", "DESKTOP"], capture_output=True, text=True).stdout.strip()
+    or Path.home() / "Desktop"
+)
+DEFAULT_START = "https://mail.google.com"
+
+
+def die(msg: str) -> None:
+    print(f"Lỗi: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def check_name(name: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        die("tên profile chỉ dùng chữ không dấu, số, - hoặc _ (vd: mail2, shop_a)")
+    return name
+
+
+def parse_proxy(text: str) -> dict:
+    text = text.strip()
+    scheme = "http"
+    if "://" in text:
+        scheme, text = text.split("://", 1)
+    if "@" in text:
+        cred, hostport = text.rsplit("@", 1)
+        user, _, pw = cred.partition(":")
+        host, _, port = hostport.partition(":")
+    else:
+        parts = text.split(":")
+        if len(parts) == 2:
+            host, port, user, pw = parts[0], parts[1], "", ""
+        elif len(parts) >= 4:
+            host, port, user, pw = parts[0], parts[1], parts[2], ":".join(parts[3:])
+        else:
+            die("không hiểu proxy. Dạng đúng: host:port:user:pass")
+    if not port.isdigit():
+        die(f"cổng proxy không hợp lệ: {port!r}")
+    proxy = {"server": f"{scheme}://{host}:{port}"}
+    if user:
+        proxy["username"], proxy["password"] = user, pw
+    return proxy
+
+
+def check_proxy(proxy: dict) -> dict:
+    """Đi qua proxy hỏi ipinfo.io: lấy IP, nơi, múi giờ thật của proxy."""
+    import requests
+
+    url = proxy["server"]
+    if "username" in proxy:
+        scheme, rest = url.split("://", 1)
+        from urllib.parse import quote
+
+        url = f"{scheme}://{quote(proxy['username'], safe='')}:{quote(proxy['password'], safe='')}@{rest}"
+    if url.startswith("socks5://"):
+        url = "socks5h://" + url[len("socks5://"):]
+    try:
+        r = requests.get("https://ipinfo.io/json", proxies={"http": url, "https": url}, timeout=30)
+        r.raise_for_status()
+        return r.json()
+    except Exception as e:
+        die(f"không kết nối được qua proxy ({e.__class__.__name__}). Kiểm tra lại proxy.")
+
+
+def settings_path(name: str) -> Path:
+    return ROOT / name / "settings.json"
+
+
+def save_settings(name: str, data: dict) -> None:
+    p = settings_path(name)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(data, indent=2, ensure_ascii=False))
+    p.chmod(0o600)
+
+
+def load_settings(name: str) -> dict:
+    p = settings_path(name)
+    if not p.exists():
+        die(f"chưa có profile '{name}'. Xem danh sách: camoufox-profile list")
+    return json.loads(p.read_text())
+
+
+def app_id(name: str) -> str:
+    """Tên cửa sổ = tên file biểu tượng, để Dock hiện đúng icon khi đang mở."""
+    return f"camoufox-{name}"
+
+
+def make_launcher(name: str) -> None:
+    entry = (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        f"Name=Camoufox {name}\n"
+        f"Comment=Camoufox profile {name} (proxy riêng, giữ đăng nhập)\n"
+        f"Exec={Path.home()}/.local/bin/camoufox-profile open {name}\n"
+        f"Icon={ICON}\n"
+        "Terminal=false\n"
+        "Categories=Network;WebBrowser;\n"
+        "StartupNotify=true\n"
+        f"StartupWMClass={app_id(name)}\n"
+    )
+    APPS.mkdir(parents=True, exist_ok=True)
+    for d in (APPS, DESKTOP):
+        f = d / f"camoufox-{name}.desktop"
+        f.write_text(entry)
+        f.chmod(0o755)
+    subprocess.run(
+        ["gio", "set", str(DESKTOP / f"camoufox-{name}.desktop"), "metadata::trusted", "true"],
+        capture_output=True,
+    )
+
+
+def apply_proxy(name: str, proxy_text: str, settings: dict) -> dict:
+    proxy = parse_proxy(proxy_text)
+    print("Đang kiểm tra proxy...", flush=True)
+    info = check_proxy(proxy)
+    settings.update(
+        proxy=proxy,
+        ip=info.get("ip"),
+        timezone=info.get("timezone"),
+        place=", ".join(x for x in (info.get("city"), info.get("region"), info.get("country")) if x),
+    )
+    print(f"  IP {settings['ip']} — {settings['place']} — múi giờ {settings['timezone']}")
+    return settings
+
+
+def cmd_new(name: str, proxy_text: str, start: str = DEFAULT_START) -> None:
+    check_name(name)
+    if settings_path(name).exists():
+        die(f"profile '{name}' đã có. Đổi proxy: camoufox-profile proxy {name} <proxy>")
+    settings = apply_proxy(name, proxy_text, {"start_page": start})
+    save_settings(name, settings)
+    make_launcher(name)
+    print(f"Đã tạo profile '{name}'. Biểu tượng 'Camoufox {name}' đã có trên desktop.")
+
+
+def cmd_proxy(name: str, proxy_text: str) -> None:
+    settings = apply_proxy(name, proxy_text, load_settings(name))
+    save_settings(name, settings)
+    print(f"Đã đổi proxy cho '{name}'.")
+
+
+def cmd_list() -> None:
+    names = sorted(p.parent.name for p in ROOT.glob("*/settings.json"))
+    if not names:
+        print("Chưa có profile nào.")
+    for n in names:
+        s = load_settings(n)
+        print(f"  {n:15} IP {s.get('ip') or '?':16} {s.get('place') or ''}")
+
+
+def cmd_open(name: str) -> None:
+    settings = load_settings(name)
+    folder = ROOT / name
+    if not sys.stdout.isatty():  # mở từ biểu tượng desktop: ghi lỗi ra file
+        log = open(folder / "launch.log", "w")
+        os.dup2(log.fileno(), 1)
+        os.dup2(log.fileno(), 2)
+
+    from camoufox.fingerprints import get_random_preset
+    from camoufox.sync_api import Camoufox
+
+    fp_file = folder / "fingerprint.json"
+    if not fp_file.exists():
+        fp_file.write_text(json.dumps(get_random_preset(os="windows")))
+        fp_file.chmod(0o600)
+
+    options = dict(
+        headless=False,
+        proxy=settings["proxy"],
+        geoip=settings.get("ip") or True,  # ngôn ngữ, vị trí theo IP proxy
+        fingerprint_preset=json.loads(fp_file.read_text()),
+        persistent_context=True,
+        user_data_dir=str(folder / "browser"),
+        args=["--name", app_id(name), "--class", app_id(name)],
+    )
+    if not (APPS / f"{app_id(name)}.desktop").exists():
+        make_launcher(name)
+    if settings.get("timezone"):  # múi giờ thật của proxy (chính xác hơn GeoIP offline)
+        options.update(config={"timezone": settings["timezone"]}, i_know_what_im_doing=True)
+
+    with Camoufox(**options) as context:
+        page = context.pages[0] if context.pages else context.new_page()
+        page.goto(settings.get("start_page") or DEFAULT_START)
+        print(f"Đã mở profile '{name}'. Đóng cửa sổ trình duyệt để thoát.", flush=True)
+        context.wait_for_event("close", timeout=0)
+
+
+def main() -> None:
+    a = sys.argv[1:]
+    if a[:1] == ["new"] and len(a) in (3, 4):
+        cmd_new(a[1], *a[2:])
+    elif a[:1] == ["open"] and len(a) == 2:
+        cmd_open(a[1])
+    elif a[:1] == ["proxy"] and len(a) == 3:
+        cmd_proxy(a[1], a[2])
+    elif a[:1] == ["list"]:
+        cmd_list()
+    else:
+        print(__doc__)
+
+
+if __name__ == "__main__":
+    main()
