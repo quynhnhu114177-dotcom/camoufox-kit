@@ -36,3 +36,7 @@ chuyên kỹ thuật).
 - Mỗi profile có app_id Wayland `camoufox-<tên>` (`--name/--class`) khớp file
   `camoufox-<tên>.desktop` (`StartupWMClass`), để Dock hiện đúng icon.
 - Mở từ biểu tượng (không có terminal): log ghi vào `~/camoufox-profiles/<tên>/launch.log`.
+- Camoufox gốc gỡ hết công cụ tìm kiếm (mặc định "None" → 127.0.0.1, gõ chữ lên thanh địa
+  chỉ không tìm được). `camoufox-profile open` tự sửa
+  `~/.cache/camoufox/browsers/*/*/distribution/policies.json` để Google Search làm mặc
+  định (hàm `ensure_search_engine`), mỗi lần mở — nên vẫn đúng sau khi cập nhật Camoufox.

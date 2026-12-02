@@ -179,6 +179,35 @@ def cmd_list() -> None:
         print(f"  {n:15} IP {s.get('ip') or '?':16} {s.get('place') or ''}")
 
 
+GOOGLE_ENGINE = {
+    "Name": "Google Search",
+    "Description": "Google",
+    "Alias": "@g",
+    "Method": "GET",
+    "URLTemplate": "https://www.google.com/search?q={searchTerms}",
+    "SuggestURLTemplate": "https://www.google.com/complete/search?client=firefox&q={searchTerms}",
+    "IconURL": "https://www.google.com/favicon.ico",
+}
+
+
+def ensure_search_engine() -> None:
+    """Camoufox gỡ hết công cụ tìm kiếm và đặt mặc định "None" (trỏ về 127.0.0.1),
+    nên gõ chữ lên thanh địa chỉ không tìm được gì. Đặt Google làm mặc định.
+    Chạy mỗi lần mở để không mất sau khi Camoufox cập nhật."""
+    for pol in Path.home().glob(".cache/camoufox/browsers/*/*/distribution/policies.json"):
+        try:
+            data = json.loads(pol.read_text())
+            se = data.setdefault("policies", {}).setdefault("SearchEngines", {})
+            if se.get("Default") == GOOGLE_ENGINE["Name"]:
+                continue
+            se["Add"] = [e for e in se.get("Add", []) if e.get("Name") != GOOGLE_ENGINE["Name"]]
+            se["Add"].insert(0, GOOGLE_ENGINE)
+            se["Default"] = GOOGLE_ENGINE["Name"]
+            pol.write_text(json.dumps(data, indent=2))
+        except (OSError, ValueError) as e:
+            print(f"(không sửa được công cụ tìm kiếm: {e})", file=sys.stderr)
+
+
 def cmd_open(name: str) -> None:
     settings = load_settings(name)
     folder = ROOT / name
@@ -206,6 +235,7 @@ def cmd_open(name: str) -> None:
     )
     if not (APPS / f"{app_id(name)}.desktop").exists():
         make_launcher(name)
+    ensure_search_engine()
     if settings.get("timezone"):  # múi giờ thật của proxy (chính xác hơn GeoIP offline)
         options.update(config={"timezone": settings["timezone"]}, i_know_what_im_doing=True)
 
