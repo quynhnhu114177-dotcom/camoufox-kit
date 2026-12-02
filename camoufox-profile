@@ -129,6 +129,7 @@ def make_launcher(name: str) -> None:
         f"StartupWMClass={app_id(name)}\n"
     )
     APPS.mkdir(parents=True, exist_ok=True)
+    DESKTOP.mkdir(parents=True, exist_ok=True)
     for d in (APPS, DESKTOP):
         f = d / f"camoufox-{name}.desktop"
         f.write_text(entry)
