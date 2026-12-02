@@ -31,7 +31,7 @@ chuyên kỹ thuật).
 - `camoufox-profile open <tên>` mở Camoufox với `persistent_context=True`,
   `user_data_dir=~/camoufox-profiles/<tên>/browser`, `fingerprint_preset` lấy từ
   `fingerprint.json` (tạo ngẫu nhiên lần đầu, OS windows), `proxy` + `geoip=<ip>` từ
-  `settings.json`, và ép `config={"timezone": ...}` theo múi giờ ipinfo.io trả về
+  `settings.json`, và ép `config={"timezone": ...}` theo múi giờ đa số các trang định vị IP (check_proxy)
   (GeoIP offline của Camoufox đôi khi sai thành phố).
 - Mỗi profile có app_id Wayland `camoufox-<tên>` (`--name/--class`) khớp file
   `camoufox-<tên>.desktop` (`StartupWMClass`), để Dock hiện đúng icon.

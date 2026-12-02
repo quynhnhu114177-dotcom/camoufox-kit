@@ -60,6 +60,7 @@ Sau khi cài, nếu gõ `camoufox-profile` báo "command not found": mở termin
 | Mở profile | nhấp đúp biểu tượng **Camoufox <tên>** trên desktop, hoặc `camoufox-profile open mail` |
 | Xem danh sách profile + IP | `camoufox-profile list` |
 | Đổi proxy cho profile | `camoufox-profile proxy mail "host:port:user:pass"` |
+| Kiểm tra lại vị trí/múi giờ của proxy | `camoufox-profile check mail` |
 | Xóa profile | xóa thư mục `~/camoufox-profiles/<tên>` và file `~/Desktop/camoufox-<tên>.desktop`, `~/.local/share/applications/camoufox-<tên>.desktop` |
 
 Proxy nhận các dạng: `host:port:user:pass`, `host:port`, `user:pass@host:port`,

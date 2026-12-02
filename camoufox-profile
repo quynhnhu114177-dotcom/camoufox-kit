@@ -6,6 +6,7 @@ Cách dùng (gõ trong Terminal):
     camoufox-profile open <tên>                          mở profile (hoặc nhấp đúp biểu tượng)
     camoufox-profile list                                xem các profile
     camoufox-profile proxy <tên> <proxy>                 đổi proxy cho profile
+    camoufox-profile check <tên>                         kiểm tra lại vị trí/múi giờ của proxy
 
 <proxy> nhận các dạng:
     host:port:user:pass         (dạng Decodo)
@@ -72,24 +73,52 @@ def parse_proxy(text: str) -> dict:
     return proxy
 
 
+# Mỗi trang dùng 1 cơ sở dữ liệu vị trí riêng và có thể đoán khác nhau
+# (vd cùng 1 IP: ipinfo nói New York, 3 trang khác nói Texas) -> hỏi nhiều trang, lấy đa số.
+GEO_SOURCES = [
+    ("ip-api.com", "http://ip-api.com/json",
+     lambda j: (j.get("query"), j.get("city"), j.get("regionName"), j.get("countryCode"), j.get("timezone"))),
+    ("ipwho.is", "https://ipwho.is/",
+     lambda j: (j.get("ip"), j.get("city"), j.get("region"), j.get("country_code"), (j.get("timezone") or {}).get("id"))),
+    ("ipinfo.io", "https://ipinfo.io/json",
+     lambda j: (j.get("ip"), j.get("city"), j.get("region"), j.get("country"), j.get("timezone"))),
+    ("freeipapi.com", "https://freeipapi.com/api/json",
+     lambda j: (j.get("ipAddress"), j.get("cityName"), j.get("regionName"), j.get("countryCode"),
+                (j.get("timeZones") or [None])[0])),
+]
+
+
 def check_proxy(proxy: dict) -> dict:
-    """Đi qua proxy hỏi ipinfo.io: lấy IP, nơi, múi giờ thật của proxy."""
+    """Đi qua proxy hỏi nhiều trang định vị IP; lấy múi giờ mà đa số đồng ý."""
+    from collections import Counter
+    from urllib.parse import quote
+
     import requests
 
     url = proxy["server"]
     if "username" in proxy:
         scheme, rest = url.split("://", 1)
-        from urllib.parse import quote
-
         url = f"{scheme}://{quote(proxy['username'], safe='')}:{quote(proxy['password'], safe='')}@{rest}"
     if url.startswith("socks5://"):
         url = "socks5h://" + url[len("socks5://"):]
-    try:
-        r = requests.get("https://ipinfo.io/json", proxies={"http": url, "https": url}, timeout=30)
-        r.raise_for_status()
-        return r.json()
-    except Exception as e:
-        die(f"không kết nối được qua proxy ({e.__class__.__name__}). Kiểm tra lại proxy.")
+
+    answers, last_err = [], None
+    for src, endpoint, pick in GEO_SOURCES:
+        try:
+            r = requests.get(endpoint, proxies={"http": url, "https": url}, timeout=20,
+                             headers={"User-Agent": "curl/8"})
+            r.raise_for_status()
+            ip, city, region, country, tz = pick(r.json())
+            if ip and tz:
+                answers.append(dict(src=src, ip=ip, city=city, region=region, country=country, timezone=tz))
+                print(f"  {src:14} {city or '?'}, {region or '?'} — {tz}")
+        except Exception as e:
+            last_err = e
+    if not answers:
+        die(f"không kết nối được qua proxy ({last_err.__class__.__name__}). Kiểm tra lại proxy.")
+    tz = Counter(a["timezone"] for a in answers).most_common(1)[0][0]
+    best = next(a for a in answers if a["timezone"] == tz)  # nơi chốn của 1 trang thuộc phe đa số
+    return best
 
 
 def settings_path(name: str) -> Path:
@@ -140,9 +169,9 @@ def make_launcher(name: str) -> None:
     )
 
 
-def apply_proxy(name: str, proxy_text: str, settings: dict) -> dict:
-    proxy = parse_proxy(proxy_text)
-    print("Đang kiểm tra proxy...", flush=True)
+def apply_proxy(name: str, proxy_text, settings: dict) -> dict:
+    proxy = parse_proxy(proxy_text) if isinstance(proxy_text, str) else proxy_text
+    print("Đang kiểm tra proxy (hỏi nhiều trang định vị IP)...", flush=True)
     info = check_proxy(proxy)
     settings.update(
         proxy=proxy,
@@ -150,7 +179,7 @@ def apply_proxy(name: str, proxy_text: str, settings: dict) -> dict:
         timezone=info.get("timezone"),
         place=", ".join(x for x in (info.get("city"), info.get("region"), info.get("country")) if x),
     )
-    print(f"  IP {settings['ip']} — {settings['place']} — múi giờ {settings['timezone']}")
+    print(f"  => IP {settings['ip']} — {settings['place']} — múi giờ {settings['timezone']}")
     return settings
 
 
@@ -168,6 +197,13 @@ def cmd_proxy(name: str, proxy_text: str) -> None:
     settings = apply_proxy(name, proxy_text, load_settings(name))
     save_settings(name, settings)
     print(f"Đã đổi proxy cho '{name}'.")
+
+
+def cmd_check(name: str) -> None:
+    settings = load_settings(name)
+    settings = apply_proxy(name, settings["proxy"], settings)
+    save_settings(name, settings)
+    print(f"Đã cập nhật vị trí/múi giờ cho '{name}'. Mở lại profile để áp dụng.")
 
 
 def cmd_list() -> None:
@@ -254,6 +290,8 @@ def main() -> None:
         cmd_open(a[1])
     elif a[:1] == ["proxy"] and len(a) == 3:
         cmd_proxy(a[1], a[2])
+    elif a[:1] == ["check"] and len(a) == 2:
+        cmd_check(a[1])
     elif a[:1] == ["list"]:
         cmd_list()
     else:
